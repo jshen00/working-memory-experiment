@@ -1,0 +1,1056 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Visual Working Memory Experiment</title>
+
+<style>
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: #000;
+  color: #fff;
+  font-family: Arial, sans-serif;
+}
+
+#screen {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  padding: 30px;
+}
+
+.panel {
+  max-width: 850px;
+  line-height: 1.7;
+}
+
+h1 {
+  font-size: 30px;
+}
+
+h2 {
+  font-size: 24px;
+}
+
+p, li {
+  font-size: 18px;
+}
+
+li {
+  text-align: left;
+  margin: 10px 0;
+}
+
+button, input {
+  font-size: 18px;
+  padding: 12px 20px;
+  border-radius: 6px;
+  margin: 8px;
+}
+
+button {
+  background: white;
+  color: black;
+  border: none;
+  cursor: pointer;
+}
+
+input {
+  background: #161616;
+  color: white;
+  border: 1px solid #888;
+  text-align: center;
+}
+
+.fixation {
+  font-size: 55px;
+}
+
+.digit {
+  font-size: 85px;
+}
+
+.search-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 65px);
+  grid-template-rows: repeat(3, 65px);
+  gap: 20px;
+}
+
+.search-letter {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  font-size: 44px;
+}
+
+.recall-box {
+  font-size: 34px;
+  letter-spacing: 8px;
+  min-height: 65px;
+  min-width: 340px;
+  border-bottom: 2px solid white;
+  padding: 15px;
+  margin: 25px;
+}
+
+.muted {
+  color: #aaa;
+  font-size: 16px;
+}
+</style>
+</head>
+
+<body>
+
+<div id="screen"></div>
+
+<script>
+
+// ==========================================
+// 1. EXPERIMENT SETTINGS
+// ==========================================
+
+const API_URL =
+  "https://script.google.com/macros/s/AKfycbx1bEFUbvOimDnF56alMrOt32qBQj4x9U_62cZ9kE6g808ggtxsVP9KuM7KRvW1kd4c/exec";
+
+const SETTINGS = {
+  repeats: 10,
+  fixation: 500,
+  digitDuration: 1000,
+  searchDuration: 2000,
+  iti: 500
+};
+
+const HEADERS = [
+  "Timestamp",
+  "Participant_ID",
+  "Trial_Number",
+  "Trial_ID",
+  "Condition",
+  "Memory_Load_Coded",
+  "Delay_Duration_Coded",
+  "Distraction_Coded",
+  "Memory_Load",
+  "Delay_Duration",
+  "Distraction",
+  "Original_Sequence",
+  "Recalled_Sequence",
+  "Recall_Accuracy",
+  "Recall_Time",
+  "Target_Present",
+  "Target_Position",
+  "Search_Response",
+  "Search_Accuracy",
+  "Search_RT",
+  "Search_Timeout",
+  "Is_Practice"
+];
+
+const STORAGE_KEY = "WM_Experiment_Backup_v1";
+
+const screen = document.getElementById("screen");
+
+let participantID = "";
+let allData = [];
+let running = false;
+
+const usedSequences = new Set();
+
+try {
+  allData = JSON.parse(
+    localStorage.getItem(STORAGE_KEY) || "[]"
+  );
+
+  allData.forEach(row =>
+    usedSequences.add(row.Original_Sequence)
+  );
+} catch (error) {
+  allData = [];
+}
+
+// ==========================================
+// 2. EXPERIMENTAL CONDITIONS
+// ==========================================
+
+const CONDITIONS = [
+  {id: 1, A: -1, B: -1, C: -1, load: 4, delay: 3, distraction: 0},
+  {id: 2, A:  1, B: -1, C: -1, load: 7, delay: 3, distraction: 0},
+  {id: 3, A: -1, B:  1, C: -1, load: 4, delay: 7, distraction: 0},
+  {id: 4, A:  1, B:  1, C: -1, load: 7, delay: 7, distraction: 0},
+  {id: 5, A: -1, B: -1, C:  1, load: 4, delay: 3, distraction: 1},
+  {id: 6, A:  1, B: -1, C:  1, load: 7, delay: 3, distraction: 1},
+  {id: 7, A: -1, B:  1, C:  1, load: 4, delay: 7, distraction: 1},
+  {id: 8, A:  1, B:  1, C:  1, load: 7, delay: 7, distraction: 1}
+];
+
+// ==========================================
+// 3. RANDOMIZATION
+// ==========================================
+
+function shuffle(array) {
+  const result = [...array];
+
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+
+    [result[i], result[j]] =
+      [result[j], result[i]];
+  }
+
+  return result;
+}
+
+function randomSequence(length) {
+  let sequence;
+
+  do {
+    sequence = "";
+
+    while (sequence.length < length) {
+      const digit =
+        String(Math.floor(Math.random() * 10));
+
+      if (
+        sequence.length === 0 ||
+        digit !== sequence[sequence.length - 1]
+      ) {
+        sequence += digit;
+      }
+    }
+  } while (usedSequences.has(sequence));
+
+  usedSequences.add(sequence);
+
+  return sequence;
+}
+
+function createTrials(isPractice) {
+  const trials = [];
+
+  const repetitions =
+    isPractice ? 1 : SETTINGS.repeats;
+
+  const practiceTargets = shuffle([0, 0, 1, 1]);
+  let practiceTargetIndex = 0;
+
+  CONDITIONS.forEach(condition => {
+
+    let targets;
+
+    if (!condition.distraction) {
+      targets = Array(repetitions).fill(null);
+
+    } else if (isPractice) {
+      targets = [
+        practiceTargets[practiceTargetIndex++]
+      ];
+
+    } else {
+      targets = shuffle([
+        0, 0, 0, 0, 0,
+        1, 1, 1, 1, 1
+      ]);
+    }
+
+    for (let i = 0; i < repetitions; i++) {
+
+      const targetPresent = targets[i];
+
+      trials.push({
+        ...condition,
+
+        sequence: randomSequence(condition.load),
+
+        targetPresent: targetPresent,
+
+        targetPosition: targetPresent === 1
+          ? Math.floor(Math.random() * 12) + 1
+          : null
+      });
+    }
+  });
+
+  return shuffle(trials);
+}
+
+// ==========================================
+// 4. TIMING AND DISPLAY
+// ==========================================
+
+function show(html) {
+  screen.innerHTML = html;
+}
+
+function sleep(ms) {
+  return new Promise(resolve =>
+    setTimeout(resolve, Math.max(0, ms))
+  );
+}
+
+function nextFrame() {
+  return new Promise(resolve =>
+    requestAnimationFrame(resolve)
+  );
+}
+
+async function showTimed(html, duration) {
+  show(html);
+
+  await nextFrame();
+  await nextFrame();
+
+  await sleep(duration);
+}
+
+function roundTime(ms) {
+  return Math.round(ms) / 1000;
+}
+
+async function showFixation(ms) {
+  await showTimed(
+    '<div class="fixation">+</div>',
+    ms
+  );
+}
+
+async function showDigits(sequence) {
+  for (const digit of sequence) {
+    await showTimed(
+      `<div class="digit">${digit}</div>`,
+      SETTINGS.digitDuration
+    );
+  }
+}
+
+// ==========================================
+// 5. VISUAL SEARCH TASK
+// ==========================================
+
+async function visualSearch(trial) {
+  const letters = Array(12).fill("L");
+
+  if (trial.targetPresent === 1) {
+    letters[trial.targetPosition - 1] = "T";
+  }
+
+  show(`
+    <div class="search-grid">
+      ${letters.map(letter =>
+        `<div class="search-letter">${letter}</div>`
+      ).join("")}
+    </div>
+  `);
+
+  await nextFrame();
+  await nextFrame();
+
+  return new Promise(resolve => {
+
+    const startTime = performance.now();
+
+    let response = null;
+    let reactionTime = null;
+
+    function handleKey(event) {
+      const key = event.key.toUpperCase();
+
+      if (
+        event.repeat ||
+        response !== null ||
+        !["F", "J"].includes(key)
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+
+      const elapsed =
+        performance.now() - startTime;
+
+      if (elapsed >= SETTINGS.searchDuration) {
+        return;
+      }
+
+      response = key;
+      reactionTime = roundTime(elapsed);
+    }
+
+    document.addEventListener(
+      "keydown", handleKey
+    );
+
+    setTimeout(() => {
+
+      document.removeEventListener(
+        "keydown", handleKey
+      );
+
+      const correctKey =
+        trial.targetPresent === 1 ? "F" : "J";
+
+      resolve({
+        response: response,
+        accuracy: response === correctKey ? 1 : 0,
+        rt: reactionTime,
+        timeout: response === null ? 1 : 0
+      });
+
+    }, SETTINGS.searchDuration);
+  });
+}
+
+// ==========================================
+// 6. RETENTION INTERVAL
+// ==========================================
+
+async function retention(trial) {
+
+  if (trial.distraction === 0) {
+
+    await showFixation(trial.delay * 1000);
+
+    return {
+      response: null,
+      accuracy: null,
+      rt: null,
+      timeout: null
+    };
+  }
+
+  const searchResult =
+    await visualSearch(trial);
+
+  const remaining =
+    trial.delay * 1000 -
+    SETTINGS.searchDuration;
+
+  await showFixation(remaining);
+
+  return searchResult;
+}
+
+// ==========================================
+// 7. RECALL TASK
+// ==========================================
+
+async function recall(trial) {
+
+  show(`
+    <h2>Recall the digits</h2>
+
+    <p>Enter the digits in their original order.</p>
+
+    <div class="recall-box" id="recall-box"></div>
+
+    <p class="muted">
+      Backspace to correct · Enter to submit
+    </p>
+  `);
+
+  await nextFrame();
+  await nextFrame();
+
+  return new Promise(resolve => {
+
+    const startTime = performance.now();
+
+    let answer = "";
+
+    function handleKey(event) {
+
+      if (event.repeat) return;
+
+      if (/^[0-9]$/.test(event.key)) {
+
+        event.preventDefault();
+
+        if (answer.length < trial.load) {
+          answer += event.key;
+        }
+
+      } else if (event.key === "Backspace") {
+
+        event.preventDefault();
+
+        answer = answer.slice(0, -1);
+
+      } else if (event.key === "Enter") {
+
+        event.preventDefault();
+
+        const elapsed =
+          performance.now() - startTime;
+
+        document.removeEventListener(
+          "keydown", handleKey
+        );
+
+        resolve({
+          answer: answer,
+          accuracy: answer === trial.sequence ? 1 : 0,
+          rt: roundTime(elapsed)
+        });
+
+        return;
+
+      } else {
+        return;
+      }
+
+      document.getElementById(
+        "recall-box"
+      ).textContent = answer;
+    }
+
+    document.addEventListener(
+      "keydown", handleKey
+    );
+  });
+}
+
+// ==========================================
+// 8. LOCAL DATA STORAGE
+// ==========================================
+
+function saveTrial(row) {
+
+  allData.push(row);
+
+  try {
+
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify(allData)
+    );
+
+  } catch (error) {
+
+    console.error("Local backup failed:", error);
+
+    alert(
+      "Local storage failed. " +
+      "Please download a CSV backup when available."
+    );
+  }
+}
+
+async function uploadData(rows) {
+
+  if (rows.length === 0) return true;
+
+  try {
+
+    await fetch(API_URL, {
+      method: "POST",
+      mode: "no-cors",
+
+      headers: {
+        "Content-Type": "text/plain;charset=utf-8"
+      },
+
+      body: JSON.stringify({
+        trials: rows
+      })
+    });
+
+    return true;
+
+  } catch (error) {
+
+    console.error("Upload request failed:", error);
+
+    return false;
+  }
+}
+
+function downloadCSV(rows = allData) {
+
+  function escapeCSV(value) {
+
+    if (value === null || value === undefined) {
+      return "NA";
+    }
+
+    return '"' +
+      String(value).replace(/"/g, '""') +
+      '"';
+  }
+
+  const csv = [
+    HEADERS.join(","),
+
+    ...rows.map(row =>
+      HEADERS.map(header =>
+        escapeCSV(row[header])
+      ).join(",")
+    )
+  ].join("\n");
+
+  const blob = new Blob(
+    [csv],
+    {type: "text/csv;charset=utf-8;"}
+  );
+
+  const url = URL.createObjectURL(blob);
+
+  const link = document.createElement("a");
+
+  link.href = url;
+
+  link.download =
+    "WM_Experiment_" +
+    (participantID || "Backup") +
+    ".csv";
+
+  link.click();
+
+  setTimeout(() =>
+    URL.revokeObjectURL(url), 1000
+  );
+}
+
+// ==========================================
+// 9. RUN A SINGLE TRIAL
+// ==========================================
+
+async function runTrial(
+  trial, trialNumber, isPractice
+) {
+
+  await showFixation(SETTINGS.fixation);
+
+  await showDigits(trial.sequence);
+
+  const searchResult =
+    await retention(trial);
+
+  const recallResult =
+    await recall(trial);
+
+  const trialID =
+    participantID +
+    (isPractice ? "_P" : "_T") +
+    String(trialNumber).padStart(3, "0");
+
+  const row = {
+
+    Timestamp: new Date().toISOString(),
+
+    Participant_ID: participantID,
+
+    Trial_Number: trialNumber,
+
+    Trial_ID: trialID,
+
+    Condition: trial.id,
+
+    Memory_Load_Coded: trial.A,
+
+    Delay_Duration_Coded: trial.B,
+
+    Distraction_Coded: trial.C,
+
+    Memory_Load: trial.load,
+
+    Delay_Duration: trial.delay,
+
+    Distraction: trial.distraction,
+
+    Original_Sequence: trial.sequence,
+
+    Recalled_Sequence: recallResult.answer,
+
+    Recall_Accuracy: recallResult.accuracy,
+
+    Recall_Time: recallResult.rt,
+
+    Target_Present: trial.targetPresent,
+
+    Target_Position: trial.targetPosition,
+
+    Search_Response: searchResult.response,
+
+    Search_Accuracy: searchResult.accuracy,
+
+    Search_RT: searchResult.rt,
+
+    Search_Timeout: searchResult.timeout,
+
+    Is_Practice: isPractice ? 1 : 0
+  };
+
+  saveTrial(row);
+
+  if (isPractice) {
+
+    await showTimed(
+      recallResult.accuracy === 1
+        ? "<h2>Correct</h2>"
+        : "<h2>Incorrect</h2>",
+      700
+    );
+  }
+
+  await showTimed("", SETTINGS.iti);
+
+  return row;
+}
+
+// ==========================================
+// 10. RUN EXPERIMENT PHASE
+// ==========================================
+
+async function runPhase(isPractice) {
+
+  const trials = createTrials(isPractice);
+
+  const rows = [];
+
+  for (let i = 0; i < trials.length; i++) {
+
+    const row = await runTrial(
+      trials[i],
+      i + 1,
+      isPractice
+    );
+
+    rows.push(row);
+  }
+
+  return rows;
+}
+
+// ==========================================
+// 11. INSTRUCTIONS
+// ==========================================
+
+function showInstructions() {
+
+  show(`
+    <div class="panel">
+
+      <h1>Visual Working Memory Experiment</h1>
+
+      <p>
+        In this experiment, you will memorize
+        sequences of digits and recall them
+        in their original order.
+      </p>
+
+      <ol>
+
+        <li>
+          Focus on the fixation cross (+).
+        </li>
+
+        <li>
+          Memorize each digit as it appears.
+          Each sequence contains either
+          4 or 7 digits.
+        </li>
+
+        <li>
+          Keep the digits in memory during
+          the delay period.
+        </li>
+
+        <li>
+          On some trials, a grid of letters
+          will appear during the delay.
+          Press <strong>F</strong> if the
+          letter T is present, or
+          <strong>J</strong> if it is absent.
+          Respond within 2 seconds.
+        </li>
+
+        <li>
+          When prompted, type the remembered
+          digits in their original order.
+          Press Enter to submit.
+        </li>
+
+      </ol>
+
+      <p>
+        Respond as accurately as possible.
+        Do not write down the digits.
+      </p>
+
+      <p>
+        There are 8 practice trials followed
+        by 80 formal trials.
+      </p>
+
+      <p>
+        Estimated duration: 25–30 minutes.
+      </p>
+
+      <p>Participant ID</p>
+
+      <input
+        id="participant"
+        value="P001"
+        autocomplete="off"
+      >
+
+      <br>
+
+      <button id="start">
+        Start Practice
+      </button>
+
+      <button id="pilot">
+        Practice Only
+      </button>
+
+      <button id="backup">
+        Download Existing Backup
+      </button>
+
+    </div>
+  `);
+
+  document.getElementById("start").onclick =
+    () => startExperiment(false);
+
+  document.getElementById("pilot").onclick =
+    () => startExperiment(true);
+
+  document.getElementById("backup").onclick =
+    () => downloadCSV();
+}
+
+// ==========================================
+// 12. START PRACTICE
+// ==========================================
+
+async function startExperiment(practiceOnly) {
+
+  if (running) return;
+
+  participantID = document
+    .getElementById("participant")
+    .value.trim();
+
+  if (!/^[A-Za-z0-9_-]+$/.test(participantID)) {
+
+    alert("Please enter a valid Participant ID.");
+
+    return;
+  }
+
+  if (
+    allData.some(row =>
+      row.Participant_ID === participantID
+    )
+  ) {
+
+    alert(
+      "This Participant ID already has saved " +
+      "trials. Use a new ID to avoid duplicates."
+    );
+
+    return;
+  }
+
+  running = true;
+
+  try {
+
+    if (document.documentElement.requestFullscreen) {
+
+      await document.documentElement
+        .requestFullscreen();
+
+    }
+
+  } catch (error) {
+    // Continue if fullscreen is unavailable.
+  }
+
+  await showTimed(
+    "<h2>Practice begins shortly</h2>",
+    2000
+  );
+
+  const practiceRows = await runPhase(true);
+
+  const sent = await uploadData(practiceRows);
+
+  if (practiceOnly) {
+
+    showCompletion(practiceRows, sent);
+
+    return;
+  }
+
+  show(`
+    <div class="panel">
+
+      <h1>Practice Complete</h1>
+
+      <p>
+        You have completed all 8 practice trials.
+      </p>
+
+      <p>
+        The formal experiment contains 80 trials.
+        No accuracy feedback will be provided.
+      </p>
+
+      <button id="formal">
+        Start Formal Experiment
+      </button>
+
+      <button id="practice-backup">
+        Download Practice Data
+      </button>
+
+    </div>
+  `);
+
+  document.getElementById("formal").onclick =
+    startFormal;
+
+  document.getElementById("practice-backup").onclick =
+    () => downloadCSV(practiceRows);
+}
+
+// ==========================================
+// 13. START FORMAL EXPERIMENT
+// ==========================================
+
+async function startFormal() {
+
+  await showTimed(
+    "<h2>Formal experiment begins shortly</h2>",
+    2000
+  );
+
+  const formalRows = await runPhase(false);
+
+  const participantRows = allData.filter(
+    row => row.Participant_ID === participantID
+  );
+
+  const sent = await uploadData(participantRows);
+
+  showCompletion(participantRows, sent);
+}
+
+// ==========================================
+// 14. COMPLETION
+// ==========================================
+
+function showCompletion(rows, sent) {
+
+  running = false;
+
+  const formalCount = rows.filter(
+    row => row.Is_Practice === 0
+  ).length;
+
+  const practiceCount = rows.filter(
+    row => row.Is_Practice === 1
+  ).length;
+
+  show(`
+    <div class="panel">
+
+      <h1>Experiment Complete</h1>
+
+      <p>Thank you for participating.</p>
+
+      <p>Practice trials: ${practiceCount}</p>
+
+      <p>Formal trials: ${formalCount}</p>
+
+      <p>Total recorded trials: ${rows.length}</p>
+
+      <p>
+        ${sent
+          ? "Upload request sent. Please verify the rows in Google Sheets."
+          : "Upload failed. Your data can be exported below."
+        }
+      </p>
+
+      <button id="download">
+        Download CSV
+      </button>
+
+      <button id="retry">
+        Retry Upload
+      </button>
+
+      <button id="home">
+        Return to Start
+      </button>
+
+      <p class="muted" id="upload-status"></p>
+
+    </div>
+  `);
+
+  document.getElementById("download").onclick =
+    () => downloadCSV(rows);
+
+  document.getElementById("retry").onclick =
+    async () => {
+
+      const status = document.getElementById(
+        "upload-status"
+      );
+
+      status.textContent = "Sending data...";
+
+      const result = await uploadData(rows);
+
+      status.textContent = result
+        ? "Request sent. Verify Google Sheets."
+        : "Request failed. Download the CSV backup.";
+    };
+
+  document.getElementById("home").onclick =
+    showInstructions;
+
+  if (document.fullscreenElement) {
+
+    document.exitFullscreen().catch(() => {});
+
+  }
+}
+
+// ==========================================
+// 15. PREVENT ACCIDENTAL EXIT
+// ==========================================
+
+window.addEventListener(
+  "beforeunload",
+  event => {
+
+    if (running) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+  }
+);
+
+// ==========================================
+// 16. INITIALIZE
+// ==========================================
+
+showInstructions();
+
+</script>
+
+</body>
+</html>
